@@ -1,0 +1,40 @@
+{
+  "Title": "S&box Cinema",
+  "Type": "game",
+  "Org": "local",
+  "OrgTitle": "Local",
+  "Ident": "cinema",
+  "Schema": 1,
+  "IncludeSourceFiles": false,
+  "Resources": null,
+  "PublishUsedAssetsOnly": true,
+  "PackageReferences": [],
+  "EditorReferences": null,
+  "Mounts": null,
+  "IsStandaloneOnly": false,
+  "AI": {
+    "EnableMcpCommunication": true
+  },
+  "Metadata": {
+    "MaxPlayers": 24,
+    "MinPlayers": 1,
+    "TickRate": 50,
+    "GameNetworkType": "Multiplayer",
+    "MapSelect": "Unrestricted",
+    "MapList": [
+      "facepunch.flatgrass"
+    ],
+    "RankType": "None",
+    "PerMapRanking": false,
+    "LeaderboardType": "None",
+    "CsProjName": "",
+    "StartupScene": "scenes/theater.scene",
+    "LaunchMode": "Launcher",
+    "ShowAvatar": false,
+    "RecommendedMinPlayers": 1,
+    "RecommendedMaxPlayers": 24,
+    "Coop": true,
+    "Versus": false,
+    "Description": "A server-authoritative multiplayer movie theater base gamemode."
+  }
+}

@@ -1,0 +1,19 @@
+/sbox dedicated server/
+/steamcmd/
+/start-server.bat
+*.pid
+*.log
+*.env
+.env.*
+.vs/
+.sbox/
+.vscode/
+bin/
+obj/
+*.sln*
+*.csproj*
+*.user
+**/Properties/launchSettings.json
+*.scene_c
+*.vpk
+*.zip
