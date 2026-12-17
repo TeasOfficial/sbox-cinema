@@ -17,7 +17,7 @@
 
 ### 影院与播放
 - **一个公共影院**：进入即加入影院，服务器权威维护当前影片、队列、播放时钟、跳过票数和队列锁。
-- **3D 电影院场景**：代码生成的放映厅，包含地板、墙面、天花板、舞台、6 排座椅、壁灯、出口标识、发光银幕边框，以及一个 800×450 的 `WorldPanel` 世界银幕。
+- **3D 电影院场景**：在 s&box 编辑器中搭建的首映厅，包含 6 排共 60 把座椅、阶梯走道、红幕舞台、扇形壁灯、放映间和双出口。世界银幕保持 800×450 的逻辑尺寸。座椅用于布景，房间人数上限仍为 24。
 - **多来源播放**：直链 HTTP(S) 视频（MP4 / WebM 等）由 s&box 原生 `VideoPlayer` 解码；YouTube 使用平台嵌入页。Bilibili 先走无弹幕外链播放器，客户端在后台尝试原生 MP4。
 - **播放同步**：客户端按序接收快照，估算半程延迟、小幅平滑校时。原生播放按 `PlaybackTime` 显示实际进度，在播放中偏差超过 0.65 秒时尝试纠偏。HUD 中 `≈` 表示使用影院时钟估算。控制台 `cinema_resync` 可让本机重新对时，不影响其他观众。
 - **Bilibili**：支持普通 BV/av 视频及 `?p=2` 等分 P。入队时主机尝试读取该分 P 的标题、时长、CID 和封面。播放器按[官方嵌入参数](https://player.bilibili.com/)请求关闭弹幕并静音自动播放。外部接口可能拒绝访问（如 HTTP 412），此时保留嵌入播放，管理员可在客户端控制台执行 `cinema_duration 180` 设置当前影片总时长为 180 秒。
@@ -172,8 +172,7 @@ sbox-cinema\                     ← 以下包含本地安装和运行时生成�
 │  │  ├─ CinemaTheater.cs         服务端权威状态机（队列、时钟、投票、权限、快照）
 │  │  ├─ CinemaNetwork.cs         RPC 边界 + 客户端状态缓存/本地插值时钟
 │  │  ├─ CinemaBootstrap.cs       场景入口：大厅创建、连接监听、服务端 Tick
-│  │  ├─ CinemaClient.cs          本地表现层装配（场景、HUD、相机）
-│  │  ├─ CinemaWorld.cs           影院房间生成 + WorldPanel 世界银幕/VideoPlayer
+│  │  ├─ CinemaClient.cs          本地 HUD 与观察者装配
 │  │  ├─ CinemaHud.cs             屏幕 HUD（底部 Premiere Dock / 右侧 Concierge 面板 / Toast）
 │  │  ├─ CinemaObserver.cs        第一人称观察者相机与 TAB 菜单切换
 │  │  └─ UI\
@@ -185,6 +184,8 @@ sbox-cinema\                     ← 以下包含本地安装和运行时生成�
 │  ├─ Localization\              多语言词典（en / zh-cn / zh-tw / ja，各含 cinema.json）
 │  ├─ Editor\CinemaBilibiliEditor.cs 仅编辑器使用的 HTTP 适配
 │  ├─ Assets\scenes\theater.scene 启动场景（编辑器编译生成 theater.scene_c）
+│  ├─ Assets\models\premiere\    首映厅的模型及 OBJ 源文件
+│  ├─ Assets\materials\premiere\ 模型与建筑使用的材质
 │  └─ ProjectSettings\Input.config（新增 CinemaMenu = Tab）
 ├─ start-cinema-host.bat / stop-cinema-host.bat / join-cinema-host.bat
 ├─ start-cinema-server.bat / stop-cinema-server.bat
@@ -201,9 +202,19 @@ sbox-cinema\                     ← 以下包含本地安装和运行时生成�
 - **状态快照**：`CinemaSnapshot` 通过 `[Rpc.Broadcast(NetFlags.HostOnly)]` 每秒广播一次，包含当前影片、锚点进度、队列、跳过票数、通知序号等；暂停/恢复/跳转/入队等操作会立即额外广播一次。
 - **I18N 架构**：界面静态文案用 `CinemaLoc.Get("key")`，带参数文本用命名占位符；服务端通知只传 `NoticeKey / NoticeArgs / NoticeTone / NoticeSerial`，由各客户端按自己的语言渲染。`CinemaTheme.ParseTone` 直接读取语气字符串，不再依赖文本关键词，因此所有语言的通知颜色/徽标一致。本地化词典位于 `cinema\Localization\<lang>\cinema.json`，详见上方「多语言 / I18N」。
 - **媒体播放限制**：直播、番剧、`b23.tv` 短链接和需要登录的视频尚未支持。自动播放、嵌入策略、地区和网络限制可能阻止播放，浏览器代理尚未接入游戏设置。
-- **银幕布局注意点**：`WorldPanel` 以 0.05 的屏幕→世界比例映射面板像素，并通过 GameObject 的均匀缩放决定物理尺寸；屏幕对象用 `LocalScale = (20,20,20)` + `PanelSize = (800,450)` 得到 800×450 世界单位的银幕。其根面板内部再以 2 倍渲染子元素，所以 `CinemaScreenPanel` 里的子元素坐标/字号用了减半值。
+
+### 在编辑器里修改首映厅
+
+打开 `cinema/cinema.sbproj` 和 `Assets/scenes/theater.scene`，在编辑模式下展开 **Premiere • Auditorium**。保存时保留配套的 `theater.scene_d`。按 Play 可检查银幕和菜单。
+
+- **03 Seating** 下的 Row A 至 Row F 由前向后排列。移动整排会带上座椅、地台、地毯和半阶。也可以单独选中 A01 等座椅，替换 ModelRenderer 的模型。编辑 `club_seat.vmdl` 会影响所有引用它的座椅。
+- **02 Stage & Drapes → Screen** 同时包含实体边框和 Projection Surface。移动或等比缩放 Screen 可以保持两者对齐。Projection Surface 上保留 `WorldPanel` 和 `CinemaScreenPanel`。面板尺寸 800×450、缩放 12，对应 480×270 世界单位。
+- **Camera** 决定初始位置、朝向和视野。相机初始高度与脚下地面的差值决定观察高度。可行走的地面、地台和半阶需要 `BoxCollider` 及 `cinema_floor` 标签。墙面和舞台的碰撞体用于限制移动。座椅可穿行。
+- **01 Architecture、04 Side Galleries、05 Projection Booth、06 Lighting** 分别管理建筑、侧墙、放映间和灯光。移动壁灯模型时，记得同步移动 Lighting 下对应的 Sconce 光源。
 
 ### 开发迭代提示
+- 更改发行组织或包名后，先保存工作并重启编辑器。本项目从 `local.cinema` 切换到 `teasofficial.cinema` 时，旧会话保留了两套程序集，造成命令重复注册、材质输出归属冲突和模型构建阻塞。检查最新的 `Content build` 统计和资源状态，单看 C# 编译结果会漏掉这类问题。
+- 本机访客加入时可能先加载已发布的工坊包，再接收编辑器构建。排查启动异常时，分别查看引擎目录的 `logs/sbox.log`（访客）和 `logs/sbox-dev.log`（编辑器），留意异常出现在本地项目编译之前还是之后。只更新开发目录不会替换已发布的版本。
 - 修改 `Code\*.cs` 后，编辑器会自动重编译并热加载；重新 Play 即可看到新逻辑（若在 Play 中热加载失败，先 `stop-cinema-host.bat` 再启动）。
 - 修改 `.scene` 或 `Input.config` 需要重开编辑器 / 重新 Play，不能只靠 C# 热加载。
 - 首次打开工程或新增资源时，让编辑器先完成一次场景/资产编译，生成最新的 `Assets\scenes\theater.scene_c`；只靠无头 `sbox-server.exe` 不会把未编译的 `.scene` 源码变成可加载资源。
@@ -215,7 +226,7 @@ sbox-cinema\                     ← 以下包含本地安装和运行时生成�
 1. **平台播放完善**：继续验证 B 站不同布局的音量条、原生 MP4 兼容性和跨机器画面同步，完善 YouTube 音量、时长、结束回报及直播、番剧、短链接和代理支持。
 2. **队列投票排序 / 点赞点踩**（GMod cinema 的 upvote-only 队列模式与 queue mode 3）；当前为 FIFO + 跳过投票。
 3. **多影院与私有影院**：当前只有 1 个公共影院；没有影院租赁、货币/PointShop 对接、租客过滤器。
-4. **场景化地图/座位编辑**：当前影院房间由代码生成，座位不可交互就座；没有地图位置盒、座位编辑器、观战/走动角色模型。
+4. **座位交互**：座位已可在场景编辑器中布局，尚未实现游戏内就座、换座、占用与断线释放。
 5. **玩家表现**：当前是第一人称观察者相机，没有物理角色、第三人称模型、头像/名称牌、语音、爆米花武器。
 6. **持久化与运维**：没有影片历史数据库、自动更新提示、Discord 通知、RCON/Web 管理面板；I18N 目前提供 en / zh-cn / zh-tw / ja 四套完整词典，更多语言可按上方步骤直接添加。
 7. **专服验收**：验证 Linux 面板下载工坊版、远程客户端加入、服务器重启和后续工坊更新。

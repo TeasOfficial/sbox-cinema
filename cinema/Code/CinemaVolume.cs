@@ -4,7 +4,20 @@ public sealed class CinemaVolume
 	const string LevelKey = "cinema_volume";
 	const string MuteKey = "cinema_muted";
 
-	public static CinemaVolume Local { get; } = new();
+	// s&box runs static constructors before the joining client has a cookie store.
+	// Read preferences on demand, and reload them when the game session changes.
+	static CinemaVolume _local;
+	readonly CookieContainer _cookies;
+
+	public static CinemaVolume Local
+	{
+		get
+		{
+			if ( _local is null || !ReferenceEquals( _local._cookies, Game.Cookies ) )
+				_local = new CinemaVolume();
+			return _local;
+		}
+	}
 
 	public int LastAudible { get; private set; }
 	public bool Muted { get; private set; }
@@ -14,9 +27,10 @@ public sealed class CinemaVolume
 
 	public CinemaVolume()
 	{
-		var saved = Game.Cookies.Get( LevelKey, 0 );
+		_cookies = Game.Cookies;
+		var saved = _cookies?.Get( LevelKey, 0 ) ?? 0;
 		LastAudible = saved is >= 1 and <= 100 ? saved : 100;
-		Muted = Game.Cookies.Get( MuteKey, false );
+		Muted = _cookies?.Get( MuteKey, false ) ?? false;
 		HasPreference = saved > 0 || Muted;
 	}
 
@@ -26,12 +40,12 @@ public sealed class CinemaVolume
 		if ( !HasPreference || (percent > 0 && percent != LastAudible) )
 		{
 			if ( percent > 0 ) LastAudible = percent;
-			Game.Cookies.Set( LevelKey, LastAudible );
+			_cookies?.Set( LevelKey, LastAudible );
 		}
 		if ( Muted != (percent == 0) )
 		{
 			Muted = percent == 0;
-			Game.Cookies.Set( MuteKey, Muted );
+			_cookies?.Set( MuteKey, Muted );
 		}
 		HasPreference = true;
 	}

@@ -15,5 +15,8 @@ obj/
 *.user
 **/Properties/launchSettings.json
 *.scene_c
+*.vmdl_c
+*.vmat_c
+*.generated.vtex_c
 *.vpk
 *.zip

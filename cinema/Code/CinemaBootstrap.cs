@@ -2,7 +2,7 @@ using Sandbox.Network;
 
 /// <summary>
 /// Scene entry point. On the host/dedicated server it opens the public lobby and runs the authoritative theater.
-/// On clients it builds the local room, HUD and camera once networking is active.
+/// On clients it sets up the HUD and observer once networking is active.
 /// </summary>
 public sealed class CinemaBootstrap : Component, Component.INetworkListener
 {

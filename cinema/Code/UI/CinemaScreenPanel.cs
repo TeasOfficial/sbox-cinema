@@ -127,6 +127,8 @@ public sealed class CinemaScreenPanel : PanelComponent
 
 	protected override void OnUpdate()
 	{
+		// The screen is a scene component, so the dedicated server loads it as well.
+		if ( Application.IsHeadless || Scene.IsEditor ) return;
 		base.OnUpdate();
 		if ( Panel is null ) return;
 		LocalScreen = this;

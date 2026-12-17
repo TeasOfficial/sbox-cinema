@@ -6,13 +6,19 @@ public sealed class CinemaObserver : Component
 {
 	Vector3 _pos;
 	Angles _angles;
+	float _eyeHeight;
+	float _targetZ;
 	bool _initialized;
 	bool _lastMenuOpen;
 
 	protected override void OnUpdate()
 	{
+		var cam = Scene.Camera;
+		if ( cam is null )
+			return;
+
 		if ( !_initialized )
-			InitializeView();
+			InitializeView( cam );
 
 		if ( Input.Pressed( "CinemaMenu" ) )
 		{
@@ -26,10 +32,6 @@ public sealed class CinemaObserver : Component
 			_lastMenuOpen = CinemaUiState.MenuOpen;
 			ApplyMenuMode();
 		}
-
-		var cam = Scene.Camera;
-		if ( cam is null )
-			return;
 
 		if ( !CinemaUiState.MenuOpen )
 		{
@@ -47,24 +49,42 @@ public sealed class CinemaObserver : Component
 				if ( wish.LengthSquared > 0.0001f )
 				{
 					var speed = Input.Down( "Run" ) ? 420f : 220f;
-					_pos += wish.Normal * MathF.Min( wish.Length, 1f ) * speed * Time.Delta;
+					Move( wish.Normal * MathF.Min( wish.Length, 1f ) * speed * Time.Delta );
 				}
 			}
-
-			_pos.x = Math.Clamp( _pos.x, -450f, 450f );
-			_pos.y = Math.Clamp( _pos.y, -370f, 438f );
-			_pos.z = 112f;
 		}
 
+		_pos.z += (_targetZ - _pos.z) * (1f - MathF.Exp( -18f * Time.Delta ));
 		cam.WorldPosition = _pos;
 		cam.WorldRotation = _angles;
 	}
 
-	void InitializeView()
+	SceneTraceResult FloorBelow( Vector3 point ) =>
+		Scene.Trace.Ray( point, point + Vector3.Down * 256f ).Run();
+
+	void Move( Vector3 offset )
 	{
-		_pos = new Vector3( 0f, -350f, 112f );
-		var lookRotation = Rotation.LookAt( new Vector3( 0f, 470f, 250f ) - _pos, Vector3.Up );
-		_angles = lookRotation.Angles();
+		// The scene supplies the walls and step heights. Seats remain passable in spectator mode.
+		var wall = Scene.Trace.Sphere( 32f, _pos, _pos + offset ).WithoutTags( "cinema_floor" ).Run();
+		if ( wall.Hit )
+			offset -= wall.Normal * Vector3.Dot( offset, wall.Normal );
+
+		var next = _pos + offset;
+		var floor = FloorBelow( next );
+		if ( !floor.Hit || !floor.GameObject.Tags.Has( "cinema_floor" ) )
+			return;
+
+		_pos = next;
+		_targetZ = floor.EndPosition.z + _eyeHeight;
+	}
+
+	void InitializeView( CameraComponent cam )
+	{
+		_pos = cam.WorldPosition;
+		_angles = cam.WorldRotation.Angles();
+		_targetZ = _pos.z;
+		var floor = FloorBelow( _pos );
+		_eyeHeight = floor.Hit ? _pos.z - floor.EndPosition.z : 65f;
 		_angles.roll = 0f;
 		_initialized = true;
 		_lastMenuOpen = CinemaUiState.MenuOpen;

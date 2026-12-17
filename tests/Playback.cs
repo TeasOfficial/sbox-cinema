@@ -35,12 +35,13 @@ public static class Networking { public static bool IsHost = true; }
 public static class Time { public static float Now; }
 public static class Game
 {
-	public static class Cookies
-	{
-		static readonly Dictionary<string, object> Values = new();
-		public static T Get<T>( string key, T fallback ) => Values.TryGetValue( key, out var v ) ? (T)v : fallback;
-		public static void Set<T>( string key, T value ) => Values[key] = value;
-	}
+	public static CookieContainer Cookies { get; set; }
+}
+public sealed class CookieContainer
+{
+	readonly Dictionary<string, object> Values = new();
+	public T Get<T>( string key, T fallback ) => Values.TryGetValue( key, out var v ) ? (T)v : fallback;
+	public void Set<T>( string key, T value ) => Values[key] = value;
 }
 public class CinemaBootstrap
 {
@@ -126,6 +127,14 @@ public static class Playback
 
 	public static void Run()
 	{
+		System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor( typeof( CinemaVolume ).TypeHandle );
+		Check( !CinemaVolume.Local.HasPreference, "package loads before the game cookie store exists" );
+		CinemaVolume.Local.Set( 0 );
+		Game.Cookies = new CookieContainer();
+		Game.Cookies.Set( "cinema_volume", 31 );
+		Check( CinemaVolume.Local.Percent == 31, "joining client loads saved volume once cookies are ready" );
+		Game.Cookies = new CookieContainer();
+
 		CheckWebSync();
 		var url = "https://www.bilibili.com/video/BV1xx411c7mD/?p=2&tracking=test";
 		var embed = CinemaText.ResolveEmbedUrl( url, 12.8f, true );
