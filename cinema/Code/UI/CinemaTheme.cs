@@ -594,6 +594,72 @@ public static class CinemaTheme
 	flex-shrink: 0;
 }
 
+/* Local audio is available to every viewer, independent of booth privileges. */
+.volume-row {
+	align-items: center;
+	flex-shrink: 0;
+	gap: 12px;
+	height: 48px;
+	padding: 0px 10px 0px 14px;
+	border: 1px solid rgba(229, 193, 123, 0.28);
+	border-radius: 6px;
+	background: linear-gradient(90deg, rgba(229, 193, 123, 0.10), rgba(229, 193, 123, 0.03));
+}
+
+.volume-title, .volume-value {
+	color: #F6DFA8;
+	font-size: 15px;
+	font-weight: 700;
+	flex-shrink: 0;
+}
+
+.volume-value {
+	width: 48px;
+	text-align: right;
+}
+
+.volume-row .volume-slider.slidercontrol {
+	flex-grow: 1;
+	flex-basis: 0px;
+	min-width: 0px;
+	height: 36px;
+	cursor: pointer;
+	pointer-events: all;
+}
+
+.volume-row .volume-slider.slidercontrol > .inner > .track {
+	height: 6px;
+	border-radius: 3px;
+	background-color: #454454;
+}
+
+.volume-row .volume-slider.slidercontrol > .inner > .track > .track-active {
+	background-color: #E5C17B;
+	border-radius: 3px;
+}
+
+.volume-row .volume-slider.slidercontrol > .inner > .track > .thumb {
+	width: 16px;
+	height: 16px;
+	border-radius: 8px;
+	background-color: #FFF0C4;
+	box-shadow: 0px 0px 8px rgba(229, 193, 123, 0.45);
+}
+
+.volume-row .btn-transport.volume-mute {
+	flex-grow: 0;
+	flex-basis: 84px;
+	height: 31px;
+	font-size: 13px;
+}
+
+.volume-unavailable {
+	flex-grow: 1;
+	text-align: right;
+	font-size: 13px;
+	color: #CFBFAC;
+}
+
 /* Section blocks */
 .section-block {
 	flex-direction: column;

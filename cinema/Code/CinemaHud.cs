@@ -56,6 +56,10 @@ public sealed class CinemaHud : PanelComponent
 	Panel _telLockCell;
 	Label _telLock;
 	Label _telWaiting;
+	SliderControl _volumeSlider;
+	Label _volumeValue;
+	Button _muteButton;
+	Label _volumeUnavailable;
 
 	TextEntry _urlEntry;
 	Button _queueButton;
@@ -100,16 +104,13 @@ public sealed class CinemaHud : PanelComponent
 		// The client language can change at runtime (Application.LanguageCode). Rebuild once so every static
 		// label/button is re-localized; dynamic labels are refreshed every tick by UpdateUi.
 		var language = CinemaLoc.SelectedCode;
-		if ( _built && _builtLanguage != language )
+		if ( !_built || _builtLanguage != language )
 		{
-			Panel.DeleteChildren();
-			_built = false;
-		}
-
-		if ( !_built )
-		{
+			var draft = _urlEntry?.Text;
+			if ( _built ) Panel.DeleteChildren();
 			_builtLanguage = language;
 			BuildUi();
+			if ( !string.IsNullOrEmpty( draft ) ) _urlEntry.Text = draft;
 		}
 
 		UpdateUi();
@@ -196,6 +197,44 @@ public sealed class CinemaHud : PanelComponent
 		_dockObserverRight = CinemaUi.Label( _dockObserverBar, CinemaLoc.Get( "cinema.brand.name" ).ToUpperInvariant(), "dock-observer-right" );
 	}
 
+	void BuildVolumeRow( Panel parent )
+	{
+		var row = CinemaUi.Box( parent, "volume-row" );
+		CinemaUi.Label( row, CinemaLoc.Get( "cinema.hud.menu.volume" ), "volume-title" );
+		_volumeSlider = new SliderControl
+		{
+			Min = 0, Max = 100, Step = 1, ShowTextEntry = false, ShowValueTooltip = false,
+			OnValueChanged = CinemaScreenPanel.SetVolume
+		};
+		_volumeSlider.AddClass( "volume-slider" );
+		row.AddChild( _volumeSlider );
+		_volumeValue = CinemaUi.Label( row, "", "volume-value" );
+		_muteButton = CinemaUi.Button( row, "", "btn-transport volume-mute", CinemaScreenPanel.ToggleVolume );
+		_volumeUnavailable = CinemaUi.Label( row, "", "volume-unavailable" );
+	}
+
+	void UpdateVolumeRow()
+	{
+		var screen = CinemaScreenPanel.LocalScreen;
+		var available = screen?.VolumeAvailable != false;
+		_volumeSlider.Style.Display = _volumeValue.Style.Display = _muteButton.Style.Display =
+			available ? DisplayMode.Flex : DisplayMode.None;
+		_volumeUnavailable.Style.Display = available ? DisplayMode.None : DisplayMode.Flex;
+		if ( !available )
+		{
+			_volumeUnavailable.Text = CinemaLoc.Get( "cinema.hud.menu.volume_youtube" );
+			return;
+		}
+
+		var percent = screen?.VolumePercent ?? CinemaVolume.Local.Percent;
+		_volumeSlider.Step = screen?.BilibiliWeb == true ? CinemaBilibiliSync.VolumeStep : 1;
+		_volumeSlider.Tooltip = screen?.VolumePending == true ? CinemaLoc.Get( "cinema.hud.menu.volume_wait" ) : null;
+		if ( _volumeSlider.Value != percent ) _volumeSlider.Value = percent;
+		_volumeValue.Text = screen?.VolumePending == true ? "…" : $"{percent}%";
+		_muteButton.SetClass( "is-paused-active", percent == 0 );
+		_muteButton.Text = CinemaLoc.Get( percent == 0 ? "cinema.hud.menu.unmute" : "cinema.hud.menu.mute" );
+	}
+
 	void BuildConciergeMenu()
 	{
 		_menuPanel = CinemaUi.Box( Panel, "concierge-panel" );
@@ -229,6 +268,7 @@ public sealed class CinemaHud : PanelComponent
 		CinemaUi.Label( cWaiting, CinemaLoc.Get( "cinema.hud.menu.playbill" ), "telemetry-label" );
 		_telWaiting = CinemaUi.Label( cWaiting, "0", "telemetry-value" );
 
+		BuildVolumeRow( inner );
 		CinemaUi.Box( inner, "deco-rule" );
 
 		// Section 1: Box Office Request
@@ -410,7 +450,8 @@ public sealed class CinemaHud : PanelComponent
 
 	void UpdateDock( CinemaSnapshot snap, string theaterName )
 	{
-		var pos = CinemaClientState.GetPosition();
+		var actual = CinemaScreenPanel.LocalScreen?.PlaybackSeconds;
+		var pos = snap.IsPlaying && actual.HasValue ? actual.Value : CinemaClientState.GetPosition();
 
 		if ( snap.HasMedia )
 		{
@@ -429,7 +470,8 @@ public sealed class CinemaHud : PanelComponent
 			_dockSubtitle.Text = CinemaLoc.Get( "cinema.hud.dock.presented_by", ("requester", requester), ("theater", theaterName) );
 
 			var durationText = snap.Duration > 0f ? CinemaText.FormatTime( snap.Duration ) : CinemaLoc.Get( "cinema.common.live" );
-			_dockTimecode.Text = $"{CinemaText.FormatTime( pos )} / {durationText}";
+			var estimate = snap.IsPlaying && !actual.HasValue ? "≈" : "";
+			_dockTimecode.Text = $"{estimate}{CinemaText.FormatTime( pos )} / {durationText}";
 
 			var fraction = snap.Duration > 0f ? Math.Clamp( pos / snap.Duration, 0f, 1f ) : 0f;
 			_dockProgressFill.Style.Width = Length.Percent( fraction * 100f );
@@ -501,6 +543,7 @@ public sealed class CinemaHud : PanelComponent
 
 		_clearButton.SetClass( "is-dimmed", snap.Queue.Count == 0 );
 		_clearButton.Style.Display = isAdmin ? DisplayMode.Flex : DisplayMode.None;
+		UpdateVolumeRow();
 	}
 
 	void UpdateQueueList( CinemaSnapshot snap )

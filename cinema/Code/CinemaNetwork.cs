@@ -223,10 +223,10 @@ public static partial class CinemaRpc
 	}
 
 	[Rpc.Host]
-	public static void ReportMediaFinishedRpc( int itemId )
+	public static void ReportMediaFinishedRpc( int itemId, int seekSerial )
 	{
 		if ( !Networking.IsHost ) return;
-		Theater?.ReportMediaFinished( Rpc.Caller, itemId );
+		Theater?.ReportMediaFinished( Rpc.Caller, itemId, seekSerial );
 	}
 
 	[Rpc.Host]

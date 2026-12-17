@@ -29,9 +29,7 @@ if (-not (Test-Path $Project)) { throw "Project not found at: $Project" }
 & (Join-Path $PSScriptRoot 'stop-cinema-host.ps1') | Out-Null
 
 # +net_allow_local 1 opens a loopback-only testing socket so a client on this PC can use: connect local
-# +cinema_demo_playlist 1 queues three built-in direct-video clips so there is something to watch immediately.
-# Remove +cinema_demo_playlist 1 (or set it to 0) if you want an empty theater at boot.
-$argLine = '+game "' + $Project + '" +hostname "Cinema Test Server" +net_allow_local 1 +cinema_demo_playlist 1 +cinema_skip_ratio 0.66'
+$argLine = '+game "' + $Project + '" +hostname "Cinema Test Server" +net_allow_local 1 +cinema_skip_ratio 0.66'
 if ($AdminSteamIds) { $argLine += ' +cinema_admin_steamids ' + $AdminSteamIds }
 
 $proc = Start-Process -FilePath $ServerExe `

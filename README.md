@@ -1,10 +1,14 @@
-# S&box Cinema 基底玩法
+# S&box Cinema
+
+**[在 Steam 创意工坊查看 S&box Cinema](https://steamcommunity.com/sharedfiles/filedetails/?id=3857667276)** · 游戏包 `teasofficial.cinema` · 1–24 人
+
+进入影厅后按 **TAB** 打开菜单，粘贴视频链接开始点播。新房间的播放列表为空。B 站网页首次默认静音，拖动「本机音量」即可开启声音。
 
 这是一个用 s&box（Source 2 / C#）实现的 **GMod Cinema 风格电影院玩法基底**，参考了 [PurrCoding/cinema](https://github.com/PurrCoding/cinema) 的玩法结构（影院状态机、队列、播放同步、投票切片、房主控制、媒体直链播放器），代码为全新编写的 s&box C# 实现。
 
 - 工程位置：`cinema/cinema.sbproj`，用 s&box 编辑器打开并编译场景。仓库不含游戏、SteamCMD、专服程序或本机配置。
 - 开发清单与本地多人验收步骤：[TODO.md](TODO.md)。
-- 工程标识：`local.cinema`（本地未发布）
+- 发行组织为 Teas Official，工坊条目编号为 `3857667276`。工坊封面和可编辑的矢量源文件在 [workshop](workshop/)。
 - 引擎版本：`26.12.15b`（s&box 客户端 / 编辑器 / 专用服务器均已对齐）
 
 ---
@@ -14,11 +18,21 @@
 ### 影院与播放
 - **一个公共影院**：进入即加入影院，服务器权威维护当前影片、队列、播放时钟、跳过票数和队列锁。
 - **3D 电影院场景**：代码生成的放映厅，包含地板、墙面、天花板、舞台、6 排座椅、壁灯、出口标识、发光银幕边框，以及一个 800×450 的 `WorldPanel` 世界银幕。
-- **多来源播放**：直链 HTTP(S) 视频（MP4 / WebM 等）由 s&box 原生 `VideoPlayer` 解码；YouTube 和 Bilibili 普通视频链接使用平台嵌入页显示在世界银幕。
-- **播放同步**：客户端按序接收快照，估算半程延迟、小幅平滑校时。直链可读取播放进度并纠偏；网页暂停时卸载，恢复或跳转时按服务器秒数重载。控制台 `cinema_resync` 可让本机重新对时，不影响其他观众。
-- **Bilibili**：支持普通 BV/av 视频及 `?p=2` 等分 P。开始播放时主机尝试读取该分 P 的标题及时长；播放使用[官方外链播放器](https://player.bilibili.com/)。外部接口可能拒绝访问（如 HTTP 412），此时保留嵌入播放，管理员可在客户端控制台执行 `cinema_duration 180` 设置当前影片总时长为 180 秒。
-- **自动切片**：按已知时长或未知时长的 `cinema_max_duration` 上限推进，队列为空则待机。网页的实际进度、缓冲、播放结束与失败事件无法直接读取，切片依据服务器时钟，并非网页结束回调。
-- **内置演示片单**：默认启用（`cinema_demo_playlist`），启动时自动排队 3 段 Facepunch 测试视频；传 `+cinema_demo_playlist 0` 可关闭。
+- **多来源播放**：直链 HTTP(S) 视频（MP4 / WebM 等）由 s&box 原生 `VideoPlayer` 解码；YouTube 使用平台嵌入页。Bilibili 先走无弹幕外链播放器，客户端在后台尝试原生 MP4。
+- **播放同步**：客户端按序接收快照，估算半程延迟、小幅平滑校时。原生播放按 `PlaybackTime` 显示实际进度，在播放中偏差超过 0.65 秒时尝试纠偏。HUD 中 `≈` 表示使用影院时钟估算。控制台 `cinema_resync` 可让本机重新对时，不影响其他观众。
+- **Bilibili**：支持普通 BV/av 视频及 `?p=2` 等分 P。入队时主机尝试读取该分 P 的标题、时长、CID 和封面。播放器按[官方嵌入参数](https://player.bilibili.com/)请求关闭弹幕并静音自动播放。外部接口可能拒绝访问（如 HTTP 412），此时保留嵌入播放，管理员可在客户端控制台执行 `cinema_duration 180` 设置当前影片总时长为 180 秒。
+- **B 站网页控制**：已打开的同一影片通过后台模式暂停和恢复，保留页面与本机音量。暂停期间新加入的观众先看封面。播放器用影片时长和网页进度条估算偏差，连续检测到同向漂移才发出方向键指令或短暂挂起本机播放。缺少有效时长或进度条时停止自动纠偏。较大跳转或无法估算的显式跳转会重新按目标秒数加载。YouTube 仍通过重载同步。
+- **部署**：影院逻辑随游戏专服运行，面板只需启动一个 Linux 版 `sbox-server`。网页控制和解码由每位观众的客户端完成，无需额外媒体服务。仓库中的 PowerShell 验收脚本仅供 Windows 本地开发使用。
+- **自动切片**：按已知时长或未知时长的 `cinema_max_duration` 上限推进，队列为空则待机。网页没有公开的实际进度或结束回调。未知时长直链也可在全部在线观众都报告结束或失败后切片。已知时长直链的完成回报须来自当前影片及跳转序号，且距片尾不超过 2 秒。
+- **空场启动**：影院启动时银幕待机，队列为空。观众提交的第一部影片立即播放。
+
+### 播放故障处理
+
+- 每个客户端仅请求自己的 MP4 地址。只接收单段、HTTPS、默认端口、`.bilivideo.com` 子域的主地址和备用地址，最多检查三个。编辑器通过系统 HTTP 客户端做小范围读取，普通客户端使用游戏 HTTP 接口做 HEAD 检查。无头服务器同样使用引擎 HTTP，本机代理环境下元数据请求被拒绝，可用 `cinema_duration` 手动指定时长。检查通过并且静音试播有画面、有音轨、播放时间推进时才切换。浏览器可以播放的影片也可能遇到原生 CDN 拒绝、代理限制或不支持的编码。
+- 原生 B 站试播最长等待 8 秒，失败保留网页，切换后卡住会回退到网页。普通直链首次加载 15 秒未就绪或播放进度停滞 12 秒，会自动重试一次。单个观众失败不会打断其他人，所有剩余观众都失败才跳过。网页加载 20 秒仍无页面标题会重试一次。标题存在无法证明视频正在播放。
+- 本机控制台 `cinema_playback` 显示播放路径、影院时间和可用的解码时间、偏差及音轨状态。`cinema_resync` 重新对时并可重试失败的播放。`cinema_web_hold 0.6` 可将本机领先的 B 站网页暂缓 0.6 秒，范围 0.1～4 秒。不会修改其他观众的进度。
+- 参照 [GMod Cinema 的 TAB 调音方式](https://steamcommunity.com/workshop/filedetails/discussion/118824086/828935672624191282/)，按 `TAB` 在右侧房间统计下方点击或拖动「本机音量」调节 0–100%。每位观众都能操作，音量和静音状态保存在本机。点击「静音」再点「开启声音」可恢复之前的音量。
+- 原生播放器以 1% 为一档，B 站网页以 10% 为一档。首次未设置过音量时网页默认静音。设置后，网页会在暂停状态下先把未知增益降到零，再恢复个人音量。显示「…」表示等待识别网页，期间仍可设置目标值。`cinema_web_sound` 可切换本机 B 站静音。YouTube 嵌入页暂不支持调音。实测见[播放验收记录](tests/PLAYBACK.md)。
 
 ### 队列与权限
 - **玩家请求**：输入支持的直链视频、YouTube 或 Bilibili 视频 URL 后加入队列；当前没有影片时立即播放，否则进入等待队列。
@@ -39,6 +53,7 @@ UI 采用 **Art Deco「首映影院」** 视觉风格（`Code\UI\CinemaTheme.cs`
 - **底部 Premiere Dock**：影片标题、播放/暂停/待机状态、请求者、进度条、时间码、观众数、跳过票数、队列锁状态与菜单开关；菜单关闭时额外显示观察者操作提示。
 - **右侧 Concierge & Projection Booth 面板**（`TAB` 开关）：
   - 房间遥测（观众 / 跳过票数 / 队列状态 / 节目单数量）；
+  - 本机音量滑块、百分比和静音开关，所有观众均可使用；
   - 直链、Bilibili、YouTube 链接输入框 + `Queue Video` / 排队播放按钮 + 状态条（空闲、锁定、操作反馈）；
   - 投票跳过、−10 秒 / 暂停·继续 / +10 秒 / 下一部、锁定·解锁队列、清空队列、关闭菜单、排队行移除按钮；
   - Up Next 节目单列表、空状态卡片与超出 50 条时的汇总提示。
@@ -52,7 +67,6 @@ UI 采用 **Art Deco「首映影院」** 视觉风格（`Code\UI\CinemaTheme.cs`
 ### 可调 ConVar（服务器启动参数 `+名称 值`，或游戏内控制台）
 | ConVar | 默认值 | 说明 |
 |---|---|---|
-| `cinema_demo_playlist` | `1` | 启动时自动排入 3 段演示片；`0` 为空影院 |
 | `cinema_skip_ratio` | `0.66` | 投票跳过所需观众比例（0.05–1） |
 | `cinema_queue_limit` | `50` | 等待队列最大长度（1–200） |
 | `cinema_sync_interval` | `1.0` | 状态快照广播间隔，秒（0.25–10） |
@@ -61,7 +75,7 @@ UI 采用 **Art Deco「首映影院」** 视觉风格（`Code\UI\CinemaTheme.cs`
 
 ### 多语言 / I18N
 
-- **当前提供 4 套完整词典**（各 116 个键，键集合与占位符完全一致）：
+- **当前提供 4 套完整词典**（各 123 个键，键集合与占位符完全一致）：
   | 语言 | 代码 | 词典文件 |
   |---|---|---|
   | English（基准/回退语言） | `en` | `cinema\Localization\en\cinema.json` |
@@ -81,14 +95,17 @@ UI 采用 **Art Deco「首映影院」** 视觉风格（`Code\UI\CinemaTheme.cs`
 
 ---
 
-## 测试服务器怎么用
+## Linux 面板运行工坊版
 
-> **重要限制（已在本机 26.12.15b 实测）：**
-> 无头专用服务器 `sbox-server.exe` 运行**未发布的本地工程** `local.cinema` 时，服务端逻辑、演示片单、自动切片都正常，但零售版 `sbox.exe` 客户端连接时会报
-> `Package local.cinema wasn't found!` / `GameInstance load failed`，因为无头服务器不会向零售客户端广播 dev-host 流式包。
-> 因此当前阶段：
-> - **本地多人实测** → 用 `start-cinema-host.bat`（编辑器 Play 模式作为宿主，支持 `-joinlocal` 本地客户端）；
-> - **无头专用服务器** → 用于服务端逻辑/日志回归测试，或等工程发布到 sbox.game / Steam Workshop 后，把 `+game` 换成已发布识别人即可让真实玩家加入。
+安装 s&box 专用服务器并按[官方专服说明](https://sbox.game/dev/doc/networking/dedicated-servers/)配置 Steam 客户端库。在专服安装目录运行一个进程即可。
+
+```sh
+./sbox-server +game teasofficial.cinema +hostname "S&box Cinema" +cinema_skip_ratio 0.66
+```
+
+面板若将可执行文件和参数分开填写，可执行文件选 `sbox-server`，参数从 `+game` 开始。需要显式安装工坊内容时，可按[工坊专服说明](https://sbox.game/dev/doc/networking/dedicated-servers/server-workshop)将 `3857667276` 加入现有 `config/workshop.json` 数组。Linux 面板启动和跨机器加入仍待实测。
+
+## Windows 本地开发与测试
 
 ### 方式 A：本地联机测试宿主（当前推荐，可真实进人）
 
@@ -110,9 +127,9 @@ stop-cinema-host.bat
   `"E:\SteamLibrary\steamapps\common\sbox\sbox.exe" -joinlocal +instanceid 2 -sw -720`
 - `-joinlocal` 客户端使用临时访客名（Homer / Ralph 等）和假 SteamID，**不是管理员**，适合测试排队、投票跳过、队列锁被拒等普通玩家路径。
 - 编辑器 Play 里的宿主持有管理员权限，可在游戏界面里直接操作 Pause / Seek / Next / Lock / Clear。
-- 通过 `join-cinema-host.bat` 拉起的访客客户端只支持本地回环连接，不能用于远程好友测试；远程联机需要发布工程后走 Steam 大厅/专用服务器。
+- `join-cinema-host.bat` 使用本机回环连接。远程联机使用工坊版的 Steam 大厅或专用服务器。
 
-### 方式 B：无头专用服务器（逻辑回归 / 发布后使用）
+### 方式 B：无头专用服务器（本地工程回归）
 
 ```bat
 :: 启动，后台运行并写入 test-server.pid / test-server-console.log
@@ -129,16 +146,13 @@ stop-cinema-server.bat
   +game "%CD%\cinema\cinema.sbproj" ^
   +hostname "Cinema Test Server" ^
   +net_allow_local 1 ^
-  +cinema_demo_playlist 1 ^
   +cinema_skip_ratio 0.66
 ```
 
 已实测结果：
 - 本地工程编译成功、场景加载成功、公共大厅创建请求发出、`Server started!`；
-- 内置演示片单自动播放并按设定时长自动切片（日志：`Auto-advanced after finishing ...`）；
-- 玩家连接路径当前受未发布 `local.cinema` 限制，见上方说明。
-
-**发布后启用真正的专用服务器：** 在 s&box 编辑器中完善 `Org` / `Ident` 和发布信息，通过 `Publish...` 发布（Hidden 可见性也足以让客户端按 ident 解析包），然后把 `scripts/start-cinema-server.ps1` 里的 `+game "<本地 .sbproj 路径>"` 换成 `+game <org.ident>`，并去掉仅本地开发用的参数即可。之后玩家可从服务器列表加入，或从服务器控制台 `status` 取大厅 ID 后用 `connect <lobbyId>` 加入。
+- 影片达到设定时长后自动切片；
+- 早期使用 `local.cinema` 测试时，零售客户端无法解析本地包。此脚本仍直接加载开发目录，联机发布时请按上文使用工坊包标识，避免服务端代码与玩家端版本不一致。
 
 ---
 
@@ -150,7 +164,11 @@ sbox-cinema\                     ← 以下包含本地安装和运行时生成�
 ├─ cinema\                       ← s&box 游戏工程
 │  ├─ cinema.sbproj
 │  ├─ Code\
-│  │  ├─ CinemaModels.cs          数据模型、ConVar、演示片单、URL/文本工具
+│  │  ├─ CinemaBilibili.cs        分 P、元数据、封面与客户端取流
+│  │  ├─ CinemaBilibiliSync.cs    桌面网页进度条读取、音量量化及自动纠偏判定
+│  │  ├─ CinemaPlaybackWatch.cs   加载、停滞及原生播放器纠偏判定
+│  │  ├─ CinemaVolume.cs          本机音量、静音和偏好保存
+│  │  ├─ CinemaModels.cs          数据模型、ConVar、URL/文本工具
 │  │  ├─ CinemaTheater.cs         服务端权威状态机（队列、时钟、投票、权限、快照）
 │  │  ├─ CinemaNetwork.cs         RPC 边界 + 客户端状态缓存/本地插值时钟
 │  │  ├─ CinemaBootstrap.cs       场景入口：大厅创建、连接监听、服务端 Tick
@@ -162,9 +180,10 @@ sbox-cinema\                     ← 以下包含本地安装和运行时生成�
 │  │     ├─ CinemaLoc.cs          本地化门面（Language.GetPhrase / Notice 解析 / 语气徽标键）
 │  │     ├─ CinemaTheme.cs        Art Deco 设计令牌、语气解析、HUD/银幕内嵌样式表
 │  │     ├─ CinemaScreenPanel.cs  3D 世界银幕 UI + VideoPlayer 同步
+│  │     ├─ CinemaBilibiliPlayer.cs  B 站网页按键、暂停和本机校时
 │  │     └─ CinemaUiHelpers.cs    纯 C# UI 构建助手
 │  ├─ Localization\              多语言词典（en / zh-cn / zh-tw / ja，各含 cinema.json）
-│  ├─ Editor\Assembly.cs
+│  ├─ Editor\CinemaBilibiliEditor.cs 仅编辑器使用的 HTTP 适配
 │  ├─ Assets\scenes\theater.scene 启动场景（编辑器编译生成 theater.scene_c）
 │  └─ ProjectSettings\Input.config（新增 CinemaMenu = Tab）
 ├─ start-cinema-host.bat / stop-cinema-host.bat / join-cinema-host.bat
@@ -193,13 +212,13 @@ sbox-cinema\                     ← 以下包含本地安装和运行时生成�
 
 ## 这个基底刻意还没做的部分（后续路线）
 
-1. **平台播放完善**：验证并完善 YouTube、Bilibili 的自动播放、时长/结束回报、直播/番剧/短链接和代理支持；当前普通视频使用嵌入页，行为需在真实客户端验证。
+1. **平台播放完善**：继续验证 B 站不同布局的音量条、原生 MP4 兼容性和跨机器画面同步，完善 YouTube 音量、时长、结束回报及直播、番剧、短链接和代理支持。
 2. **队列投票排序 / 点赞点踩**（GMod cinema 的 upvote-only 队列模式与 queue mode 3）；当前为 FIFO + 跳过投票。
 3. **多影院与私有影院**：当前只有 1 个公共影院；没有影院租赁、货币/PointShop 对接、租客过滤器。
 4. **场景化地图/座位编辑**：当前影院房间由代码生成，座位不可交互就座；没有地图位置盒、座位编辑器、观战/走动角色模型。
 5. **玩家表现**：当前是第一人称观察者相机，没有物理角色、第三人称模型、头像/名称牌、语音、爆米花武器。
 6. **持久化与运维**：没有影片历史数据库、自动更新提示、Discord 通知、RCON/Web 管理面板；I18N 目前提供 en / zh-cn / zh-tw / ja 四套完整词典，更多语言可按上方步骤直接添加。
-7. **发布配置**：`Org` 仍是 `local`，尚未发布到 sbox.game / Steam Workshop；这是专用服务器对真实玩家开放前必须做的一步。
+7. **专服验收**：验证 Linux 面板下载工坊版、远程客户端加入、服务器重启和后续工坊更新。
 
 ---
 
@@ -213,4 +232,4 @@ sbox-cinema\                     ← 以下包含本地安装和运行时生成�
 | 剧院网络消息 / 定时同步 | `CinemaRpc`：`[Rpc.Host]` + 快照广播 + 客户端本地插值/漂移校正 |
 | DHTML/CEF 播放器 | 原生 `VideoPlayer` + `WorldPanel` 大银幕 |
 | Scoreboard 队列/请求/管理员 UI | `CinemaHud` 纯 C# 屏幕 HUD |
-| `cinema_queue_mode` / `cinema_skip_ratio` 等 ConVar | `cinema_demo_playlist` / `cinema_skip_ratio` / `cinema_queue_limit` 等 ConVar（按 s&box 架构取舍） |
+| `cinema_queue_mode` / `cinema_skip_ratio` 等 ConVar | `cinema_skip_ratio` / `cinema_queue_limit` 等 ConVar（按 s&box 架构取舍） |

@@ -7,6 +7,8 @@ public sealed class CinemaQueueItem
 	public string Title { get; set; } = "";
 	public string Url { get; set; } = "";
 	public string Provider { get; set; } = "direct";
+	public long BilibiliCid { get; set; }
+	public string Cover { get; set; } = "";
 	public string Requester { get; set; } = "";
 	public ulong RequesterId { get; set; }
 	public float Duration { get; set; }
@@ -24,6 +26,8 @@ public sealed class CinemaSnapshot
 	public string Title { get; set; } = "";
 	public string Url { get; set; } = "";
 	public string Provider { get; set; } = "direct";
+	public long BilibiliCid { get; set; }
+	public string Cover { get; set; } = "";
 	public string Requester { get; set; } = "";
 	public float Duration { get; set; }
 	/// <summary>Playback position in seconds at the moment this snapshot was sent.</summary>
@@ -62,9 +66,6 @@ public static class CinemaConfig
 	[ConVar( "cinema_queue_limit", ConVarFlags.Server | ConVarFlags.GameSetting, Help = "Maximum number of films waiting in the queue." )]
 	public static int QueueLimit { get; set; } = 50;
 
-	[ConVar( "cinema_demo_playlist", ConVarFlags.Server | ConVarFlags.GameSetting, Help = "Start with the built-in three-clip demo playlist. Pass +cinema_demo_playlist 0 to disable it." )]
-	public static bool DemoPlaylist { get; set; } = true;
-
 	[ConVar( "cinema_sync_interval", ConVarFlags.Server, Help = "How often the server broadcasts theater state, in seconds." )]
 	public static float SyncInterval { get; set; } = 1f;
 
@@ -78,27 +79,6 @@ public static class CinemaConfig
 	public static int SafeQueueLimit => Math.Clamp( QueueLimit, 1, 200 );
 	public static float SafeSyncInterval => Math.Clamp( SyncInterval, 0.25f, 10f );
 	public static float SafeMaxDuration => Math.Clamp( MaxDuration, 30f, 86400f );
-}
-
-/// <summary>
-/// Built-in demo content. These are direct video files used by Facepunch's own video playback benchmark,
-/// so they exercise the native VideoPlayer without any third-party URL extraction service.
-/// </summary>
-public static class CinemaDemo
-{
-	public sealed class Clip
-	{
-		public string Title { get; set; } = "";
-		public string Url { get; set; } = "";
-		public float Duration { get; set; }
-	}
-
-	public static readonly Clip[] Clips =
-	{
-		new() { Title = "Demo Clip 1 - Last Salamander", Url = "https://files.facepunch.com/lolleko/2026/April/18_18-58-LastSalamander.mp4", Duration = 30f },
-		new() { Title = "Demo Clip 2 - Bedlingtonterrier", Url = "https://files.facepunch.com/lolleko/2026/April/17_20-18-AntiquewhiteBedlingtonterrier.mp4", Duration = 20f },
-		new() { Title = "Demo Clip 3 - Zebradove", Url = "https://files.facepunch.com/lolleko/2026/April/17_18-19-AgreeableZebradove.webm", Duration = 20f }
-	};
 }
 
 public static class CinemaText
@@ -148,7 +128,7 @@ public static class CinemaText
 		{
 			var video = CinemaBilibili.Parse( uri );
 			return video is null ? "" :
-				$"https://player.bilibili.com/player.html?{video.Query}&p={video.Part}&autoplay={( autoplay ? 1 : 0 )}&t={seconds}&danmaku=0";
+				$"https://player.bilibili.com/player.html?{video.Query}&p={video.Part}&autoplay={( autoplay ? 1 : 0 )}&t={seconds}&danmaku=0&muted=1";
 		}
 
 		return "";

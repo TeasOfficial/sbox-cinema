@@ -7,6 +7,12 @@ public sealed class CinemaScreenPanel : PanelComponent
 {
 	VideoPlayer _player;
 	WebPanel _webPanel;
+	bool _probing;
+	bool _streamRequested;
+	VideoPlayer _candidate;
+	double _candidateDeadline;
+	bool _nativeBili;
+	string _poster = "";
 
 	// Video frame layer
 	Panel _frame;
@@ -39,172 +45,298 @@ public sealed class CinemaScreenPanel : PanelComponent
 	Label _badgeTitle;
 
 	bool _built;
-	string _loadedUrl = "";
-	string _loadedEmbedUrl = "";
-	int _lastEmbedItemId = -1;
-	int _loadedDirectItemId = -1;
-	int _loadingItemId;
-	bool _mediaLoaded;
-	bool _mediaFailureReported;
-	double _mediaLoadDeadline;
-	bool _needsSync;
-	int _lastSeekSerial = int.MinValue;
+	readonly CinemaPlaybackWatch _watch = new();
+	int _itemId = -1;
+	int _generation;
+	int _retries;
+	int _lastSeekSerial = -1;
 	int _lastResyncSerial;
-	bool _lastPlaying = true;
+	bool _loaded;
+	bool _reported;
+	bool _finished;
+	bool _needsSync;
+	bool _lastPlaying;
+	bool _webPlaying;
+	bool _webRetried;
+	double _webDeadline;
+	readonly CinemaBilibiliPlayer _bili = new();
 	double _nextDriftCheck;
 	double _badgeHighlightUntil;
+
+	public static CinemaScreenPanel LocalScreen { get; private set; }
+	public string PlaybackMode => _itemId <= 0 ? "idle" : _poster.Length > 0 ? "poster" :
+		_webPlaying ? "web" : _reported ? "failed" : _nativeBili ? "bilibili-mp4" : _loaded ? "native" : "waiting";
+	public float? PlaybackSeconds => _loaded && _player is not null && float.IsFinite( _player.PlaybackTime )
+		? _player.PlaybackTime : null;
+	public bool HasAudio => _loaded && _player.HasAudio;
+	public bool Muted => BilibiliWeb ? _bili.AppliedVolume == 0 : _loaded && _player.Muted;
+	public bool Paused => BilibiliWeb ? _bili.Paused : _loaded && _player.IsPaused;
+	public bool BilibiliWeb => _webPlaying && CinemaClientState.Current.Provider == "bilibili";
+	public float? WebSeconds => BilibiliWeb ? _bili.Estimate : null;
+	public int WebNavigations => _bili.Navigations;
+	public int WebCorrections => _bili.Corrections;
+	public int WebVolume => _bili.AppliedVolume;
+
+	[ConCmd( "cinema_playback", Help = "Compare this screen's decoder with the theater clock." )]
+	public static void PrintPlayback()
+	{
+		if ( LocalScreen is null ) return;
+		var clock = CinemaClientState.GetPosition();
+		var time = LocalScreen.PlaybackSeconds;
+		var reading = time.HasValue ? $"decoder={time.Value:0.00}s drift={time.Value - clock:+0.00;-0.00;0}s audio={LocalScreen.HasAudio} muted={LocalScreen.Muted}" : "decoder=unknown";
+		if ( LocalScreen.BilibiliWeb )
+		{
+			var position = LocalScreen.WebSeconds;
+			reading = position.HasValue ? $"web≈{position.Value:0.00}s drift≈{position.Value - clock:+0.00;-0.00;0}s" : "web=unknown";
+			reading += $" corrections={LocalScreen.WebCorrections} loads={LocalScreen.WebNavigations} volume={LocalScreen.WebVolume}% paused={LocalScreen.Paused}";
+		}
+		Log.Info( $"[Cinema] {LocalScreen.PlaybackMode} clock={clock:0.00}s {reading}" );
+	}
+
+	public bool VolumeAvailable => !_webPlaying || BilibiliWeb;
+	public bool VolumePending => BilibiliWeb && !_bili.Ready;
+	public int VolumePercent => BilibiliWeb ? CinemaBilibiliPlayer.DesiredVolume : CinemaVolume.Local.Percent;
+
+	public static void SetVolume( float value )
+	{
+		var screen = LocalScreen;
+		if ( !float.IsFinite( value ) || screen?.VolumeAvailable == false ) return;
+		var percent = (int)MathF.Round( Math.Clamp( value, 0, 100 ) );
+		CinemaVolume.Local.Set( screen?.BilibiliWeb == true ? CinemaBilibiliSync.Quantize( percent ) : percent );
+	}
+
+	public static void ToggleVolume()
+	{
+		var percent = LocalScreen?.VolumePercent ?? CinemaVolume.Local.Percent;
+		var minimum = LocalScreen?.BilibiliWeb == true ? CinemaBilibiliSync.VolumeStep : 1;
+		SetVolume( percent == 0 ? Math.Max( minimum, CinemaVolume.Local.LastAudible ) : 0 );
+	}
+
+	[ConCmd( "cinema_web_sound", Help = "Toggle this Bilibili player's speaker." )]
+	public static void ToggleWebSound()
+	{
+		if ( LocalScreen?.BilibiliWeb == true ) ToggleVolume();
+	}
+
+	[ConCmd( "cinema_web_hold", Help = "Pause this local Bilibili web player for up to four seconds if it is ahead." )]
+	public static void HoldWeb( float seconds )
+	{
+		var screen = LocalScreen;
+		if ( screen?.BilibiliWeb == true && CinemaClientState.Current.IsPlaying ) screen._bili.Hold( seconds );
+	}
 
 	protected override void OnUpdate()
 	{
 		base.OnUpdate();
-
-		if ( Panel is null )
-			return;
-
-		if ( !_built )
-			BuildScreen();
+		if ( Panel is null ) return;
+		LocalScreen = this;
+		if ( !_built ) BuildScreen();
 
 		var snap = CinemaClientState.Current;
-		if ( _lastResyncSerial != CinemaClientState.ResyncSerial )
+		var id = snap.HasMedia && !string.IsNullOrWhiteSpace( snap.Url ) ? snap.CurrentId : 0;
+		var resync = _lastResyncSerial != CinemaClientState.ResyncSerial;
+		_lastResyncSerial = CinemaClientState.ResyncSerial;
+		if ( id != _itemId )
 		{
-			_lastResyncSerial = CinemaClientState.ResyncSerial;
-			_needsSync = true;
-			if ( _loadedEmbedUrl.Length != 0 )
-			{
-				StopEmbed();
-				return;
-			}
-		}
-		var hasMedia = snap is not null && snap.HasMedia && !string.IsNullOrWhiteSpace( snap.Url );
-
-		if ( !hasMedia )
-		{
+			StopNative();
 			StopEmbed();
-			if ( !string.IsNullOrEmpty( _loadedUrl ) )
-			{
-				_player.Stop();
-				_loadedUrl = "";
-				_loadedEmbedUrl = "";
-				_loadedDirectItemId = -1;
-				_needsSync = false;
-				_lastSeekSerial = int.MinValue;
-				_mediaLoaded = false;
-			}
+			CancelProbe();
+			_itemId = id;
+			_lastSeekSerial = -1;
+			_retries = 0;
+			_webRetried = false;
+			_streamRequested = false;
+			_badgeHighlightUntil = Time.Now + 3.5;
+			if ( id != 0 && snap.Provider == "direct" )
+				StartDirect( id, snap.Url );
+		}
 
-			_frame.Style.SetBackgroundImage( (Texture)null );
-			_frame.Style.Display = DisplayMode.Flex;
-			_webPanel.Style.Display = DisplayMode.None;
-			_standbyLayer.Style.Display = DisplayMode.Flex;
+		_standbyLayer.Style.Display = id == 0 ? DisplayMode.Flex : DisplayMode.None;
+		_topBar.Style.Display = id == 0 ? DisplayMode.None : DisplayMode.Flex;
+		if ( id == 0 )
+		{
+			_frame.Style.Display = DisplayMode.None;
 			_loadingLayer.Style.Display = DisplayMode.None;
 			_pausedLayer.Style.Display = DisplayMode.None;
-			_topBar.Style.Display = DisplayMode.None;
-
 			UpdateStandbyVisuals( snap );
 			return;
 		}
 
-		_standbyLayer.Style.Display = DisplayMode.None;
-		_topBar.Style.Display = DisplayMode.Flex;
-		var provider = string.IsNullOrWhiteSpace( snap.Provider ) ? CinemaText.ProviderName( snap.Url ) : snap.Provider;
-		if ( provider is "youtube" or "bilibili" )
+		var seek = _lastSeekSerial != snap.SeekSerial;
+		var changed = seek || _lastPlaying != snap.IsPlaying || resync;
+		if ( changed )
 		{
-			if ( !string.IsNullOrEmpty( _loadedUrl ) )
+			_lastSeekSerial = snap.SeekSerial;
+			_lastPlaying = snap.IsPlaying;
+			_needsSync = true;
+			_webRetried = false;
+			_watch.Reset( Time.Now );
+			if ( resync && snap.Provider == "direct" && (_reported || !_loaded || _finished) )
 			{
-				_player.Stop();
-				_loadedUrl = "";
-				_mediaLoaded = false;
+				_retries = 0;
+				StopNative();
+				StartDirect( id, snap.Url );
 			}
-			_frame.Style.Display = DisplayMode.None;
-			_loadingLayer.Style.Display = DisplayMode.None;
-			UpdatePaused( snap, CinemaClientState.GetPosition() );
+		}
+
+		if ( snap.Provider == "bilibili" && !_nativeBili )
+		{
 			if ( !snap.IsPlaying )
 			{
-				// Hiding a web surface alone can leave its audio running.
-				StopEmbed();
+				if ( _candidate is not null || _probing )
+				{
+					CancelProbe();
+					_streamRequested = false;
+				}
 			}
-			else if ( snap.CurrentId != _lastEmbedItemId || _lastSeekSerial != snap.SeekSerial || _loadedEmbedUrl.Length == 0 )
+			else if ( snap.BilibiliCid > 0 )
 			{
-				var embedUrl = CinemaText.ResolveEmbedUrl( snap.Url, CinemaClientState.GetPosition(), true );
-				_webPanel.Style.Display = DisplayMode.Flex;
-				_webPanel.Url = embedUrl;
-				_loadedEmbedUrl = embedUrl;
-				_lastEmbedItemId = snap.CurrentId;
-				_lastSeekSerial = snap.SeekSerial;
-				_lastPlaying = snap.IsPlaying;
+				if ( resync ) { CancelProbe(); _streamRequested = false; }
+				TryNativeBilibili( snap );
 			}
-			UpdateTopBadge( snap, true );
+		}
+		if ( snap.Provider == "youtube" || (snap.Provider == "bilibili" && !_nativeBili) )
+		{
+			UpdateWeb( snap, snap.Provider == "bilibili" ? seek || resync : changed );
 			return;
 		}
+		UpdateNative( snap );
+	}
 
-		_frame.Style.Display = DisplayMode.Flex;
-		StopEmbed();
-
-		if ( _loadedDirectItemId != snap.CurrentId || !string.Equals( _loadedUrl, snap.Url, StringComparison.Ordinal ) )
-		{
-			_loadedUrl = snap.Url;
-			_loadedEmbedUrl = "";
-			_loadedDirectItemId = snap.CurrentId;
-			_loadingItemId = snap.CurrentId;
-			var itemId = snap.CurrentId;
-			_mediaLoaded = false;
-			_mediaFailureReported = false;
-			_mediaLoadDeadline = Time.Now + 30.0;
-			_needsSync = true;
-			_lastSeekSerial = int.MinValue;
-			_lastPlaying = true;
-			_nextDriftCheck = 0;
-			_badgeHighlightUntil = Time.Now + 4.5;
-			_player.OnLoaded = () => OnDirectMediaLoaded( itemId );
-			_player.OnFinished = () => CinemaRpc.ReportMediaFinishedRpc( itemId );
-			_player.Play( snap.Url );
-			Log.Info( $"[Cinema] Screen loading video: {snap.Title}" );
-		}
-
-		var duration = _player.Duration;
-		var loaded = duration > 0.05f && !float.IsNaN( duration ) && !float.IsInfinity( duration );
-		loaded |= _mediaLoaded;
-		if ( !loaded && !_mediaFailureReported && Time.Now >= _mediaLoadDeadline )
-		{
-			_mediaFailureReported = true;
-			CinemaRpc.ReportMediaFailedRpc( _loadingItemId );
-		}
+	void UpdateWeb( CinemaSnapshot snap, bool changed )
+	{
+		_frame.Style.Display = DisplayMode.None;
+		_loadingLayer.Style.Display = DisplayMode.None;
 		var pos = CinemaClientState.GetPosition();
-		var target = loaded ? Math.Clamp( pos, 0f, MathF.Max( 0f, duration - 0.15f ) ) : 0f;
-
-		if ( loaded )
+		UpdatePaused( snap, pos );
+		var bili = snap.Provider == "bilibili";
+		_webPanel.SetClass( "bili-desktop", bili && (snap.IsPlaying || _webPlaying) );
+		if ( bili && _webPlaying )
 		{
-			var forceSync = _needsSync || _lastSeekSerial != snap.SeekSerial || _lastPlaying != snap.IsPlaying;
-
-			if ( forceSync )
+			changed = !_bili.Update( _webPanel.Surface, snap, changed );
+			if ( !snap.IsPlaying )
 			{
-				_player.Seek( target );
+				_webDeadline = Time.Now + 20;
+				UpdateTopBadge( snap, true );
+				return;
+			}
+		}
+		if ( !snap.IsPlaying )
+		{
+			if ( _webPlaying || _poster != snap.Cover ) StopEmbed();
+			if ( _poster.Length == 0 && CinemaBilibili.CoverUrl( snap.Cover ) is { Length: > 0 } cover )
+			{
+				_poster = cover;
+				_webPanel.Style.Display = DisplayMode.Flex;
+				_webPanel.Url = cover + "@800w_450h_1c.jpg";
+			}
+		}
+		else
+		{
+			// A page title is only evidence of navigation. Never infer that the film
+			// finished or failed from a static picture, silence or a slow page.
+			if ( _webPlaying && !changed && !_webRetried && Time.Now >= _webDeadline &&
+				string.IsNullOrWhiteSpace( _webPanel.Surface?.PageTitle ) )
+			{
+				_webRetried = true;
+				StopEmbed();
+				return;
+			}
+			if ( changed || !_webPlaying )
+			{
+				_poster = "";
+				_webPanel.Style.Display = DisplayMode.Flex;
+				var url = CinemaText.ResolveEmbedUrl( snap.Url, pos, true );
+				if ( bili ) _bili.Open( url );
+				_webPanel.Url = url;
+				_webPlaying = true;
+				_webDeadline = Time.Now + 20;
+			}
+		}
+		UpdateTopBadge( snap, true );
+	}
+
+	void StopEmbed()
+	{
+		if ( !_webPlaying && _poster.Length == 0 ) return;
+		_bili.Close();
+		_webPlaying = false;
+		_poster = "";
+		_webPanel.Url = "about:blank";
+		if ( _webPanel.Surface is { InBackgroundMode: true } surface ) surface.InBackgroundMode = false;
+		_webPanel.Style.Display = DisplayMode.None;
+	}
+
+	void StartDirect( int id, string url )
+	{
+		var player = _player = new VideoPlayer { Repeat = false, Muted = true };
+		_watch.Reset( Time.Now );
+		_needsSync = true;
+		player.OnLoaded = () =>
+		{
+			if ( _player != player || _itemId != id ) return;
+			_loaded = true;
+			var duration = float.IsFinite( player.Duration ) ? Math.Max( player.Duration, 0f ) : 0f;
+			CinemaRpc.ReportMediaLoadedRpc( id, duration );
+		};
+		try { player.Play( url ); }
+		catch { RecoverNative( CinemaClientState.Current ); }
+	}
+
+	void UpdateNative( CinemaSnapshot snap )
+	{
+		_frame.Style.Display = DisplayMode.Flex;
+		var pos = CinemaClientState.GetPosition();
+		var playing = snap.IsPlaying;
+		if ( _player is not null )
+		{
+			_player.Present();
+			if ( !_finished && _watch.TimedOut( Time.Now, playing, _loaded, _player.PlaybackTime ) )
+			{
+				RecoverNative( snap );
+				return;
+			}
+		}
+
+		if ( _loaded )
+		{
+			var duration = _player.Duration;
+			var target = duration > 0 ? Math.Min( pos, Math.Max( 0f, duration - 0.15f ) ) : pos;
+			if ( _needsSync )
+			{
+				_finished = false;
 				_needsSync = false;
-				_lastSeekSerial = snap.SeekSerial;
-				_lastPlaying = snap.IsPlaying;
 				_nextDriftCheck = Time.Now + 1.5;
 				_badgeHighlightUntil = Time.Now + 3.5;
+				var player = _player;
+				var serial = snap.SeekSerial;
+				var id = snap.CurrentId;
+				player.OnFinished = () =>
+				{
+					if ( player != _player || serial != _lastSeekSerial || !_lastPlaying ) return;
+					_finished = true;
+					if ( !_nativeBili ) CinemaRpc.ReportMediaFinishedRpc( id, serial );
+				};
+				// An unnecessary seek on pause can move a decoder to a distant keyframe.
+				if ( duration > 0 && MathF.Abs( _player.PlaybackTime - target ) > 0.2f )
+					_player.Seek( target );
 			}
-			else if ( snap.IsPlaying && Time.Now >= _nextDriftCheck && pos < duration - 0.5f )
+			else if ( playing && !_finished && Time.Now >= _nextDriftCheck && duration > 0 )
 			{
 				_nextDriftCheck = Time.Now + 0.75;
-				if ( MathF.Abs( _player.PlaybackTime - pos ) > 1.4f )
+				if ( CinemaPlaybackWatch.NeedsCorrection( _player.PlaybackTime, pos, duration ) )
 				{
 					_player.Seek( target );
 					_nextDriftCheck = Time.Now + 1.5;
 				}
 			}
 
-			if ( snap.IsPlaying )
-			{
-				if ( _player.IsPaused )
-					_player.Resume();
-			}
-			else
-			{
-				if ( !_player.IsPaused )
-					_player.Pause();
-			}
-
+			if ( playing && !_finished && _player.IsPaused ) _player.Resume();
+			if ( !playing && !_player.IsPaused ) _player.Pause();
+			var volume = CinemaVolume.Local;
+			if ( _player.Audio.Volume != volume.Gain ) _player.Audio.Volume = volume.Gain;
+			var muted = !playing || _finished || volume.Muted;
+			if ( _player.Muted != muted ) _player.Muted = muted;
 			_loadingLayer.Style.Display = DisplayMode.None;
 			UpdatePaused( snap, pos );
 		}
@@ -212,31 +344,115 @@ public sealed class CinemaScreenPanel : PanelComponent
 		{
 			_loadingLayer.Style.Display = DisplayMode.Flex;
 			_pausedLayer.Style.Display = DisplayMode.None;
-
-			_loadingEyebrow.Text = CinemaLoc.Get( "cinema.screen.loading_eyebrow" );
+			_loadingEyebrow.Text = CinemaLoc.Get( _reported ? "cinema.screen.failed" : "cinema.screen.loading_eyebrow" );
 			_loadingTitle.Text = string.IsNullOrWhiteSpace( snap.Title ) ? CinemaLoc.Get( "cinema.common.incoming_stream" ) : snap.Title;
-			var req = string.IsNullOrWhiteSpace( snap.Requester ) ? CinemaLoc.Get( "cinema.common.theater" ) : snap.Requester;
-			_loadingSub.Text = CinemaLoc.Get( "cinema.screen.loading_sub", ("requester", req.ToUpperInvariant()) );
-
-			// Smooth sweeping shimmer bar driven by Time.Now
-			var phase = (float)( ( Time.Now * 0.65 ) % 1.0 );
-			var leftPct = -34f + phase * 134f;
-			_loadingShimmer.Style.Left = Length.Percent( leftPct );
+			var requester = string.IsNullOrWhiteSpace( snap.Requester ) ? CinemaLoc.Get( "cinema.common.theater" ) : snap.Requester;
+			_loadingSub.Text = _reported ? CinemaLoc.Get( "cinema.screen.retry" ) :
+				CinemaLoc.Get( "cinema.screen.loading_sub", ("requester", requester.ToUpperInvariant()) );
+			var phase = (float)( Time.Now * 0.65 % 1.0 );
+			_loadingShimmer.Style.Left = Length.Percent( phase * 134f - 34f );
 		}
-
-		UpdateTopBadge( snap, loaded );
-
-		_player.Present();
-		_frame.Style.SetBackgroundImage( loaded ? _player.Texture : (Texture)null );
+		UpdateTopBadge( snap, _loaded );
+		_frame.Style.SetBackgroundImage( _loaded ? _player.Texture : (Texture)null );
 	}
 
-	void StopEmbed()
+	void RecoverNative( CinemaSnapshot snap )
 	{
-		if ( _loadedEmbedUrl.Length == 0 ) return;
-		_webPanel.Url = "about:blank";
-		_webPanel.Style.Display = DisplayMode.None;
-		_loadedEmbedUrl = "";
-		_lastEmbedItemId = -1;
+		var bili = _nativeBili;
+		StopNative();
+		if ( bili )
+		{
+			Log.Info( "[Cinema] Bilibili stalled. Restoring embedded playback." );
+			UpdateWeb( snap, true );
+		}
+		else if ( _retries++ == 0 )
+		{
+			Log.Info( "[Cinema] Retrying direct playback." );
+			StartDirect( snap.CurrentId, snap.Url );
+		}
+		else
+		{
+			_reported = true;
+			CinemaRpc.ReportMediaFailedRpc( snap.CurrentId );
+		}
+	}
+
+	void StopNative()
+	{
+		_loaded = _reported = _finished = _nativeBili = false;
+		var player = _player;
+		_player = null;
+		if ( player is null ) return;
+		player.OnLoaded = null;
+		player.OnFinished = null;
+		_frame?.Style.SetBackgroundImage( (Texture)null );
+		player.Muted = true;
+		player.Stop();
+		player.Dispose();
+	}
+
+	// The embedded player stays visible until a muted probe produces video and an audio track.
+	void TryNativeBilibili( CinemaSnapshot snap )
+	{
+		if ( !_streamRequested )
+		{
+			_streamRequested = _probing = true;
+			_ = PrepareStreamAsync( snap, _generation );
+		}
+		if ( _candidate is null ) return;
+		_candidate.Present();
+		if ( _candidate.Width > 0 && _candidate.Height > 0 && _candidate.Duration > 0 &&
+			_candidate.PlaybackTime > 0 && _candidate.HasAudio && _candidate.Texture is not null )
+		{
+			StopEmbed();
+			_player = _candidate;
+			_candidate = null;
+			_nativeBili = _loaded = _needsSync = true;
+			_watch.Reset( Time.Now );
+			Log.Info( "[Cinema] Bilibili native playback ready." );
+		}
+		else if ( Time.Now >= _candidateDeadline )
+		{
+			CancelProbe();
+			Log.Info( "[Cinema] Bilibili decoder unavailable, keeping embedded playback." );
+		}
+	}
+
+	async Task PrepareStreamAsync( CinemaSnapshot snap, int generation )
+	{
+		try
+		{
+			var video = CinemaBilibili.Parse( new Uri( snap.Url ) );
+			var url = await video.ResolveStreamAsync( snap.BilibiliCid );
+			if ( generation != _generation || _itemId != snap.CurrentId ) return;
+			if ( string.IsNullOrEmpty( url ) )
+			{
+				Log.Info( "[Cinema] No usable Bilibili MP4, keeping embedded playback." );
+				return;
+			}
+			_candidate = new VideoPlayer { Muted = true, Repeat = false };
+			_candidateDeadline = Time.Now + 8;
+			_candidate.Play( url );
+		}
+		catch
+		{
+			if ( generation != _generation ) return;
+			CancelProbe();
+			Log.Info( "[Cinema] Bilibili stream lookup unavailable, keeping embedded playback." );
+		}
+		finally
+		{
+			if ( generation == _generation ) _probing = false;
+		}
+	}
+
+	void CancelProbe()
+	{
+		_generation++;
+		_probing = false;
+		_candidate?.Stop();
+		_candidate?.Dispose();
+		_candidate = null;
 	}
 
 	void UpdatePaused( CinemaSnapshot snap, float pos )
@@ -310,39 +526,14 @@ public sealed class CinemaScreenPanel : PanelComponent
 
 	void DisposePlayer()
 	{
-		if ( _player is null )
-			return;
-
-		try
-		{
-			_player.OnAudioReady = null;
-			_player.OnLoaded = null;
-			_player.OnFinished = null;
-			_player.Stop();
-			_player.Dispose();
-		}
-		catch
-		{
-			// The engine may already have torn the video decoder down during shutdown.
-		}
-
-		_player = null;
-		_loadedUrl = "";
-		_loadedDirectItemId = -1;
-		_webPanel?.Delete();
+		if ( LocalScreen == this ) LocalScreen = null;
+		_itemId = -1;
+		_built = false;
+		CancelProbe();
+		StopNative();
+		StopEmbed();
+		Panel?.DeleteChildren( true );
 		_webPanel = null;
-		_loadedEmbedUrl = "";
-	}
-
-	void OnDirectMediaLoaded( int itemId )
-	{
-		if ( _loadedDirectItemId != itemId )
-			return;
-
-		_mediaLoaded = true;
-		var duration = _player?.Duration ?? 0f;
-		if ( duration > 0f && float.IsFinite( duration ) )
-			CinemaRpc.ReportMediaLoadedRpc( itemId, duration );
 	}
 
 	void BuildScreen()
@@ -355,11 +546,8 @@ public sealed class CinemaScreenPanel : PanelComponent
 		Panel.StyleSheet.Parse( CinemaTheme.ScreenStylesheet );
 		Panel.StyleSheet.Parse( ".screen-web-player { position: absolute; left: 0px; top: 0px; width: 100%; height: 100%; }" );
 
-		_player = new VideoPlayer
-		{
-			Repeat = false,
-			Muted = false
-		};
+		// At 800x450 the compact player hides both the time and sound controls.
+		Panel.StyleSheet.Parse( ".screen-web-player.bili-desktop { width: 800px; height: 450px; transform: scale(0.5); transform-origin: 0% 0%; }" );
 		_webPanel = new WebPanel();
 		_webPanel.AddClass( "screen-web-player" );
 		_webPanel.Style.Display = DisplayMode.None;

@@ -1,8 +1,8 @@
 {
   "Title": "S&box Cinema",
   "Type": "game",
-  "Org": "local",
-  "OrgTitle": "Local",
+  "Org": "teasofficial",
+  "OrgTitle": "Teas Official",
   "Ident": "cinema",
   "Schema": 1,
   "IncludeSourceFiles": false,
@@ -35,6 +35,11 @@
     "RecommendedMaxPlayers": 24,
     "Coop": true,
     "Versus": false,
-    "Description": "A server-authoritative multiplayer movie theater base gamemode."
+    "Description": "Watch videos together in a 24-player cinema. Press TAB to queue a Bilibili, YouTube or direct video link, set your own volume or vote to skip. Playback depends on the source.\n\n最多 24 人一起看视频。按 TAB 点播 B 站、YouTube 或视频直链，调节个人音量或投票跳过。部分视频受嵌入或地区限制。",
+    "WorkshopTags": [
+      "Casual",
+      "Social"
+    ],
+    "WorkshopId": 3857667276
   }
 }

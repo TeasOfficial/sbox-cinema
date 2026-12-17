@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>S&amp;box Cinema</title>
+  <defs>
+    <radialGradient id="screen" cy="38%" r="71%">
+      <stop stop-color="#263b56"/><stop offset=".63" stop-color="#101527"/><stop offset="1" stop-color="#070914"/>
+    </radialGradient>
+    <linearGradient id="gold" x2="0" y2="1">
+      <stop stop-color="#fff4cc"/><stop offset=".55" stop-color="#f8ce79"/><stop offset="1" stop-color="#d78633"/>
+    </linearGradient>
+    <linearGradient id="light">
+      <stop stop-color="#fff7ce" stop-opacity=".9"/><stop offset="1" stop-color="#ffdb94" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="velvet" x2="0" y2="1">
+      <stop stop-color="#c44758"/><stop offset=".13" stop-color="#94213d"/><stop offset="1" stop-color="#260f26"/>
+    </linearGradient>
+    <g id="reel">
+      <circle r="87" fill="url(#gold)"/>
+      <g fill="#182336">
+        <circle r="12"/><circle cy="-49" r="21"/><circle cx="46.6" cy="-15.1" r="21"/>
+        <circle cx="28.8" cy="39.7" r="21"/><circle cx="-28.8" cy="39.7" r="21"/>
+        <circle cx="-46.6" cy="-15.1" r="21"/>
+      </g>
+    </g>
+    <g id="spark">
+      <path d="M0-37Q3-3 27 0Q3 3 0 37Q-3 3-27 0Q-3-3 0-37Z" fill="#ffe6ab"/>
+    </g>
+    <g id="seat">
+      <path d="M-92 168V46 Q-91 8-54 4 Q0-3 54 4 Q91 8 92 46V168Z" stroke="#190f23" stroke-width="9" fill="url(#velvet)"/>
+      <path d="M-86 42Q-83 13-51 11Q0 5 51 11Q83 13 86 42" fill="none" stroke="#ff986d" stroke-width="4"/>
+    </g>
+    <g id="row">
+      <use xlink:href="#seat" x="-490"/><use xlink:href="#seat" x="-294"/><use xlink:href="#seat" x="-98"/>
+      <use xlink:href="#seat" x="98"/><use xlink:href="#seat" x="294"/><use xlink:href="#seat" x="490"/>
+    </g>
+    <g id="wing" stroke="#c99857" fill="none">
+      <path d="M45 844V161H76V108H121V67H411L436 92H475" stroke-width="5"/>
+      <path d="M63 844V179H94V126H139V85H403L428 110H454" stroke-width="2"/>
+      <path d="M63 96L98 61M43 82L84 41M48 108L110 46" stroke-width="5"/>
+      <path d="M133 741H430L460 771H475M182 758H424L454 788" stroke-width="5"/>
+    </g>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#screen)"/>
+  <use xlink:href="#wing"/><use xlink:href="#wing" transform="translate(1024 0) scale(-1 1)"/>
+  <path d="M512 44L540 82L512 120L484 82Z M512 743L536 775L512 807L488 775Z" fill="url(#gold)"/>
+  <path d="M706 358L955 202V524L706 432Z" fill="url(#light)"/>
+  <path d="M706 362L956 240L956 271L706 380Z" fill="url(#light)" opacity=".28"/>
+  <use xlink:href="#reel" x="362" y="236"/>
+  <use xlink:href="#reel" transform="translate(552 236) rotate(36)"/>
+  <rect x="296" y="331" width="323" height="136" rx="24" fill="url(#gold)"/>
+  <path d="M635 366L700 336V456L635 427Z" fill="url(#gold)"/>
+  <path d="M426 354L508 399L426 444Z" fill="#172237"/>
+  <use xlink:href="#spark" x="185" y="309"/><use xlink:href="#spark" transform="translate(242 370) scale(.5)"/>
+  <use xlink:href="#spark" transform="translate(737 190) scale(.78)"/>
+  <use xlink:href="#spark" transform="translate(822 355) scale(.65)"/>
+  <g transform="translate(1 0) scale(.91 1)" stroke="url(#gold)" stroke-width="37" fill="none" stroke-linejoin="bevel">
+    <path d="M242 554C221 514 140 509 140 601C140 691 219 690 245 647"/>
+    <rect x="284" y="518" width="37" height="165" fill="url(#gold)" stroke="none"/>
+    <path d="M371 683V528L475 673V518"/>
+    <path d="M641 538H544V664H643M541 599H627"/>
+    <path d="M691 683V526L751 622L811 526V683"/>
+    <path d="M871 682L927 524L983 682M887 643H967"/>
+  </g>
+  <use xlink:href="#row" transform="translate(512 840) scale(.72)" opacity=".72"/>
+  <use xlink:href="#row" transform="translate(427 909) scale(1.12)"/>
+</svg>

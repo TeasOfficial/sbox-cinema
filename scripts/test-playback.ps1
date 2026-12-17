@@ -1,7 +1,7 @@
 param([switch]$Live)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$files = 'CinemaModels', 'CinemaBilibili', 'CinemaNetwork', 'CinemaTheater' | ForEach-Object { "$root/cinema/Code/$_.cs" }
+$files = 'CinemaPlaybackWatch', 'CinemaVolume', 'CinemaBilibiliSync', 'CinemaModels', 'CinemaBilibili', 'CinemaNetwork', 'CinemaTheater' | ForEach-Object { "$root/cinema/Code/$_.cs" }
 Add-Type -Path ($files + "$root/tests/Playback.cs")
 [Playback]::Run()
 if ($Live) {

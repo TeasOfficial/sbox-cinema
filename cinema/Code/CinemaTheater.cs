@@ -19,13 +19,13 @@ public sealed class CinemaTheater
 	readonly Dictionary<ulong, Viewer> _viewers = new();
 	readonly HashSet<ulong> _skipVotes = new();
 	readonly HashSet<ulong> _mediaFailures = new();
+	readonly HashSet<ulong> _mediaFinished = new();
 
 	CinemaQueueItem _current;
 	float _position;
 	double _anchorTime;
 	bool _isPlaying;
 	bool _queueLocked;
-	bool _demoSeeded;
 	int _nextId = 1;
 	int _seekSerial;
 	long _sequence;
@@ -35,8 +35,6 @@ public sealed class CinemaTheater
 	string _noticeTone = "info";
 	double _nextSyncAt;
 
-	public bool IsDemoSeeded => _demoSeeded;
-
 	public CinemaTheater( string lobbyName, int maxPlayers )
 	{
 		_lobbyName = string.IsNullOrWhiteSpace( lobbyName ) ? "S&box Cinema" : lobbyName.Trim();
@@ -45,40 +43,8 @@ public sealed class CinemaTheater
 
 	public void Initialize()
 	{
-		Log.Info( $"[Cinema] Theater '{_lobbyName}' initialized (maxPlayers={_maxPlayers}, skipRatio={CinemaConfig.SafeSkipRatio:0.00}, queueLimit={CinemaConfig.SafeQueueLimit}, sync={CinemaConfig.SafeSyncInterval:0.00}s, demo={CinemaConfig.DemoPlaylist})." );
-
-		if ( CinemaConfig.DemoPlaylist )
-			SeedDemoPlaylist();
-
+		Log.Info( $"[Cinema] Theater '{_lobbyName}' initialized (maxPlayers={_maxPlayers}, skipRatio={CinemaConfig.SafeSkipRatio:0.00}, queueLimit={CinemaConfig.SafeQueueLimit}, sync={CinemaConfig.SafeSyncInterval:0.00}s)." );
 		BroadcastState();
-	}
-
-	void SeedDemoPlaylist()
-	{
-		if ( _demoSeeded )
-			return;
-
-		_demoSeeded = true;
-		foreach ( var clip in CinemaDemo.Clips )
-		{
-			var item = new CinemaQueueItem
-			{
-				Id = _nextId++,
-				Title = clip.Title,
-				Url = clip.Url,
-				// Empty requester marks a house presentation; each client renders its localized "Theater" fallback.
-				Requester = "",
-				RequesterId = 0,
-				Duration = Math.Clamp( clip.Duration, 0f, CinemaConfig.SafeMaxDuration )
-			};
-
-			if ( _current is null )
-				StartCurrent( item );
-			else
-				_queue.Add( item );
-		}
-
-		Log.Info( $"[Cinema] Demo playlist seeded: '{_current?.Title}' is playing first, {_queue.Count} waiting." );
 	}
 
 	// ---------------------------------------------------------------------
@@ -128,8 +94,7 @@ public sealed class CinemaTheater
 		_seekSerial++;
 		_skipVotes.Clear();
 		_mediaFailures.Clear();
-		if ( item.Provider == "bilibili" )
-			_ = LoadBilibiliAsync( item );
+		_mediaFinished.Clear();
 	}
 
 	async Task LoadBilibiliAsync( CinemaQueueItem item )
@@ -137,9 +102,11 @@ public sealed class CinemaTheater
 		try
 		{
 			var metadata = await CinemaBilibili.Parse( new Uri( item.Url ) ).LoadAsync();
-			if ( CinemaBootstrap.Instance?.Theater != this || _current != item || !Networking.IsHost )
+			if ( CinemaBootstrap.Instance?.Theater != this || !Networking.IsHost || (_current != item && !_queue.Contains( item )) )
 				return;
 			item.Title = CinemaText.DeriveTitle( metadata.Title, item.Url );
+			item.BilibiliCid = metadata.Cid;
+			item.Cover = metadata.Cover;
 			if ( item.Duration <= 0f )
 				item.Duration = Math.Min( metadata.Duration, CinemaConfig.SafeMaxDuration );
 			BroadcastState();
@@ -178,6 +145,7 @@ public sealed class CinemaTheater
 		_isPlaying = false;
 		_seekSerial++;
 		_mediaFailures.Clear();
+		_mediaFinished.Clear();
 	}
 
 	// ---------------------------------------------------------------------
@@ -212,9 +180,11 @@ public sealed class CinemaTheater
 		_viewers.Remove( steamId );
 		_skipVotes.Remove( steamId );
 		_mediaFailures.Remove( steamId );
+		_mediaFinished.Remove( steamId );
 		SetNotice( "cinema.notice.left", "info", ("name", CleanName( connection.DisplayName )) );
 		Log.Info( $"[Cinema] Viewer left: {CleanName( connection.DisplayName )} ({steamId}); total viewers={_viewers.Count}." );
 		CheckSkipVoteThreshold();
+		CheckReports();
 		BroadcastState();
 	}
 
@@ -338,6 +308,9 @@ public sealed class CinemaTheater
 			Log.Info( $"[Cinema] {viewer.Name} queued '{item.Title}' ({url}) at position {_queue.Count}." );
 		}
 
+		if ( provider == "bilibili" )
+			_ = LoadBilibiliAsync( item );
+
 		BroadcastState();
 	}
 
@@ -345,11 +318,12 @@ public sealed class CinemaTheater
 	{
 		if ( !Networking.IsHost || ViewerOf( caller ) is null || _current is null || _current.Id != itemId )
 			return;
-		if ( _current.Provider != "direct" || !float.IsFinite( duration ) || duration < 1f )
+		if ( _current.Provider != "direct" || !float.IsFinite( duration ) || duration < 0f )
 			return;
 
 		_mediaFailures.Remove( SteamIdOf( caller ) );
-		if ( _current.Duration > 0f )
+		_mediaFinished.Remove( SteamIdOf( caller ) );
+		if ( _current.Duration > 0f || duration < 1f )
 			return;
 
 		_current.Duration = Math.Min( duration, CinemaConfig.SafeMaxDuration );
@@ -366,30 +340,57 @@ public sealed class CinemaTheater
 		if ( viewer is null || !_mediaFailures.Add( viewer.SteamId ) )
 			return;
 
+		_mediaFinished.Remove( viewer.SteamId );
 		SetNotice( "cinema.notice.media_failed", "warning", ("name", viewer.Name), ("title", _current.Title) );
 		Log.Warning( $"[Cinema] {viewer.Name} reported playback failure for '{_current.Title}' ({_mediaFailures.Count}/{_viewers.Count} viewers)." );
-		if ( _viewers.Count > 0 && _mediaFailures.Count >= _viewers.Count )
+		CheckReports();
+		BroadcastState();
+	}
+
+	void CheckReports()
+	{
+		if ( _viewers.Count == 0 || _current?.Provider != "direct" ) return;
+		if ( _mediaFailures.Count == _viewers.Count )
 		{
 			var skipped = _current.Title;
 			AdvanceToNext( auto: false );
 			SetNotice( "cinema.notice.media_failed_all", "error", ("title", skipped) );
 			Log.Warning( $"[Cinema] All viewers failed to load '{skipped}', advanced to the next item." );
 		}
-		BroadcastState();
+		else if ( _isPlaying && _current.Duration <= 0f && _mediaFinished.Count + _mediaFailures.Count == _viewers.Count )
+		{
+			FinishCurrent();
+		}
 	}
 
-	public void ReportMediaFinished( Connection caller, int itemId )
+	public void ReportMediaFinished( Connection caller, int itemId, int seekSerial )
 	{
 		if ( !Networking.IsHost || ViewerOf( caller ) is null || _current is null || _current.Id != itemId )
 			return;
-		if ( !_isPlaying || _current.Provider != "direct" || _current.Duration <= 0f || PositionNow < _current.Duration - 2f )
+		if ( !_isPlaying || _current.Provider != "direct" || seekSerial != _seekSerial )
 			return;
 
+		if ( _current.Duration > 0f )
+		{
+			if ( PositionNow < _current.Duration - 2f ) return;
+			FinishCurrent();
+		}
+		else
+		{
+			var id = SteamIdOf( caller );
+			if ( !_mediaFinished.Add( id ) ) return;
+			_mediaFailures.Remove( id );
+			CheckReports();
+		}
+		BroadcastState();
+	}
+
+	void FinishCurrent()
+	{
 		var finished = _current.Title;
 		AdvanceToNext( auto: false );
 		SetNotice( "cinema.notice.finished", "success", ("title", finished) );
 		Log.Info( $"[Cinema] Media client reported completion for '{finished}'. Now playing: '{_current?.Title ?? "(nothing)"}'." );
-		BroadcastState();
 	}
 
 	public void VoteSkip( Connection caller )
@@ -509,6 +510,7 @@ public sealed class CinemaTheater
 
 		SetNotice( paused ? "cinema.notice.paused" : "cinema.notice.resumed", paused ? "warning" : "success", ("name", viewer.Name), ("title", _current.Title) );
 		Log.Info( $"[Cinema] {viewer.Name} {( paused ? "paused" : "resumed" )} '{_current.Title}'." );
+		if ( !paused ) CheckReports();
 		BroadcastState();
 	}
 
@@ -533,6 +535,7 @@ public sealed class CinemaTheater
 		var maxPos = _current.Duration > 0f ? _current.Duration : CinemaConfig.SafeMaxDuration;
 		var target = Math.Clamp( nowPos + deltaSeconds, 0f, maxPos );
 
+		_mediaFinished.Clear();
 		_position = target;
 		_anchorTime = Time.Now;
 		_seekSerial++;
@@ -669,6 +672,8 @@ public sealed class CinemaTheater
 			Title = _current?.Title ?? "",
 			Url = _current?.Url ?? "",
 			Provider = _current?.Provider ?? "direct",
+			BilibiliCid = _current?.BilibiliCid ?? 0,
+			Cover = _current?.Cover ?? "",
 			Requester = _current?.Requester ?? "",
 			Duration = _current?.Duration ?? 0f,
 			Position = PositionNow,
@@ -685,6 +690,8 @@ public sealed class CinemaTheater
 				Title = x.Title,
 				Url = x.Url,
 				Provider = x.Provider,
+				BilibiliCid = x.BilibiliCid,
+				Cover = x.Cover,
 				Requester = x.Requester,
 				RequesterId = x.RequesterId,
 				Duration = x.Duration
